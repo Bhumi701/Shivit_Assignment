@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Shivizer ERP AI Copilot</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--fg:#1c2330;--mut:#667085;--bd:#e3e6ec;--ac:#2f5bea}
+@media (prefers-color-scheme:dark){:root{--bg:#12151b;--card:#1b2029;--fg:#e8ebf2;--mut:#98a2b3;--bd:#2b3340;--ac:#6c8cff}}
+*{box-sizing:border-box}body{margin:0;font:14px/1.45 system-ui,sans-serif;background:var(--bg);color:var(--fg)}
+header{display:flex;justify-content:space-between;align-items:center;padding:12px 20px;background:var(--card);border-bottom:1px solid var(--bd)}
+main{max-width:1100px;margin:20px auto;padding:0 16px;display:grid;gap:16px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:14px 16px}
+h1{font-size:16px;margin:0}h2{font-size:14px;margin:0 0 8px}
+input,button{font:inherit;padding:8px 10px;border-radius:8px;border:1px solid var(--bd);background:var(--card);color:var(--fg)}
+button{cursor:pointer}button.p{background:var(--ac);color:#fff;border-color:var(--ac)}
+.row{display:flex;gap:8px;flex-wrap:wrap}.row input{flex:1;min-width:140px}
+table{border-collapse:collapse;width:100%;font-size:13px}th,td{text-align:left;padding:5px 8px;border-bottom:1px solid var(--bd)}th{color:var(--mut);font-weight:600}
+.wrap{overflow-x:auto}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:16px}
+.mut{color:var(--mut)}.bad{color:#d92d20}.chip{font-size:12px;padding:2px 8px;border:1px solid var(--bd);border-radius:99px}
+.bar{height:8px;background:var(--ac);border-radius:4px}.hidden{display:none!important}
+</style></head><body>
+<header><h1>Shivizer ERP AI Copilot <span class="mut">(prototype)</span></h1><div id="who" class="mut"></div></header>
+<main>
+<section id="login" class="card">
+  <h2>Sign in</h2>
+  <div class="row"><input id="tenant" placeholder="Tenant (ACME / GLOBEX)" value="ACME"><input id="email" placeholder="Email" value="admin@acme.test">
+  <input id="pw" type="password" placeholder="Password" value="Demo@12345"><button class="p" id="go">Login</button></div>
+  <p class="mut">Demo users (password <code>Demo@12345</code>): admin|sales|purchase|viewer @ acme.test (tenant ACME) or @ globex.test (tenant GLOBEX).</p>
+  <div id="lerr" class="bad"></div>
+</section>
+<section id="app" class="hidden" style="display:grid;gap:16px">
+  <div class="card"><h2>Ask about sales, purchases, vendors or inventory</h2>
+    <div class="row"><input id="q" placeholder="e.g. Top 5 products by revenue last 30 days" maxlength="500"><button class="p" id="ask">Ask</button><button id="out">Logout</button></div>
+    <div id="ans" style="margin-top:10px"></div></div>
+  <div id="dash" class="grid"></div>
+</section>
+</main>
+<script>
+let token=null;   // kept in memory only (not localStorage) to limit XSS blast radius
+const $=id=>document.getElementById(id);
+const el=(t,txt,cls)=>{const e=document.createElement(t);if(txt!==undefined)e.textContent=txt;if(cls)e.className=cls;return e};
+async function api(path,opt={}){const r=await fetch(path,{...opt,headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})}});
+  const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.detail&&typeof j.detail==='string'?j.detail:'Request failed ('+r.status+')');return j}
+function table(cols,rows){const w=el('div',null,'wrap'),t=el('table'),h=el('tr');cols.forEach(c=>h.append(el('th',c)));t.append(h);
+  rows.forEach(r=>{const tr=el('tr');cols.forEach(c=>tr.append(el('td',r[c]===null?'':String(r[c]))));t.append(tr)});w.append(t);return w}
+function widget(w){const c=el('div',null,'card');c.append(el('h2',w.title));
+  if(!w.rows.length){c.append(el('div','No data','mut'));return c}
+  const num=w.columns.find(k=>['revenue','spend'].includes(k));
+  if(num){const mx=Math.max(...w.rows.map(r=>r[num]));w.rows.forEach(r=>{const d=el('div');d.style.margin='4px 0';
+    d.append(el('div',`${r.label}  —  ${Number(r[num]).toLocaleString()}`,'mut'));const b=el('div',null,'bar');b.style.width=(100*r[num]/mx)+'%';d.append(b);c.append(d)})}
+  else c.append(table(w.columns,w.rows));return c}
+async function load(){const d=await api('/api/dashboard');$('dash').replaceChildren(...d.widgets.map(widget))}
+$('go').onclick=async()=>{$('lerr').textContent='';try{
+  const j=await api('/api/auth/login',{method:'POST',body:JSON.stringify({tenant:$('tenant').value,email:$('email').value,password:$('pw').value})});
+  token=j.access_token;$('who').replaceChildren(el('span',`${j.user.tenant} · ${j.user.name} `),el('span',j.user.role,'chip'));
+  $('login').classList.add('hidden');$('app').classList.remove('hidden');await load()}catch(e){$('lerr').textContent=e.message}};
+$('out').onclick=()=>{token=null;$('app').classList.add('hidden');$('login').classList.remove('hidden');$('who').textContent='';$('ans').replaceChildren();$('dash').replaceChildren();$('q').value=''};
+$('ask').onclick=async()=>{const a=$('ans');a.replaceChildren(el('div','Thinking…','mut'));try{
+  const j=await api('/api/ai/ask',{method:'POST',body:JSON.stringify({question:$('q').value})});
+  a.replaceChildren(el('div',j.answer,j.status==='ok'?'':'bad'));
+  if(j.rows&&j.rows.length)a.append(table(j.columns,j.rows));
+  if(j.tool)a.append(el('div',`tool: ${j.tool} ${JSON.stringify(j.args)}`,'mut'))}catch(e){a.replaceChildren(el('div',e.message,'bad'))}};
+$('q').addEventListener('keydown',e=>{if(e.key==='Enter')$('ask').click()});
+</script></body></html>
